@@ -1,0 +1,127 @@
+name: Template APK CubeCore
+on: [push, workflow_dispatch]
+jobs:
+  template:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Tulis proyek template
+        run: |
+          mkdir -p app/src/main/java/com/cubecore/shell app/src/main/res/mipmap-xxxhdpi app/src/main/assets
+          cat > settings.gradle <<'CUBE_EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ":app"
+          CUBE_EOF
+          cat > build.gradle <<'CUBE_EOF'
+          plugins { id "com.android.application" version "8.7.3" apply false }
+          CUBE_EOF
+          cat > app/build.gradle <<'CUBE_EOF'
+          plugins { id "com.android.application" }
+          android {
+            namespace "com.cubecore.shell"
+            compileSdk 35
+            defaultConfig { applicationId "com.cubecore.template"; minSdk 24; targetSdk 35 }
+            lint { checkReleaseBuilds false }
+          }
+          CUBE_EOF
+          cat > app/src/main/AndroidManifest.xml <<'CUBE_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" android:versionCode="1" android:versionName="__VERSION__">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+            <uses-permission android:name="android.permission.VIBRATE" />
+            <uses-permission android:name="android.permission.WAKE_LOCK" />
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+            <application android:label="__APPNAME__" android:icon="@mipmap/ic_launcher" android:hardwareAccelerated="true"
+                android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+              <activity android:name="com.cubecore.shell.MainActivity" android:exported="true" android:screenOrientation="sensorLandscape"
+                  android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          CUBE_EOF
+          cat > app/src/main/java/com/cubecore/shell/MainActivity.java <<'CUBE_EOF'
+          package com.cubecore.shell;
+          import android.app.Activity;
+          import android.content.pm.PackageManager;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.*;
+          import java.io.IOException;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+            private static final String HOST = "appassets.local";
+            private WebView web;
+            private boolean has(String p) { return checkSelfPermission("android.permission." + p) == PackageManager.PERMISSION_GRANTED; }
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              List<String> declared = new ArrayList<>();
+              try {
+                String[] p = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+                if (p != null) declared = Arrays.asList(p);
+              } catch (PackageManager.NameNotFoundException e) {}
+              if (declared.contains("android.permission.WAKE_LOCK")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              web = new WebView(this);
+              setContentView(web);
+              WebSettings s = web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+              web.setWebViewClient(new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  if (!HOST.equals(r.getUrl().getHost())) return null;
+                  try { return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html")); }
+                  catch (IOException e) { return null; }
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !HOST.equals(r.getUrl().getHost()); }
+              });
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public void onPermissionRequest(PermissionRequest r) {
+                  ArrayList<String> ok = new ArrayList<>();
+                  for (String res : r.getResources()) {
+                    if (res.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && has("CAMERA")) ok.add(res);
+                    if (res.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE) && has("RECORD_AUDIO")) ok.add(res);
+                  }
+                  if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
+                }
+                @Override public void onGeolocationPermissionsShowPrompt(String o, GeolocationPermissions.Callback cb) {
+                  cb.invoke(o, has("ACCESS_FINE_LOCATION") || has("ACCESS_COARSE_LOCATION"), false);
+                }
+              });
+              List<String> ask = new ArrayList<>();
+              for (String n : new String[]{"CAMERA", "RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"})
+                if (declared.contains("android.permission." + n)) ask.add("android.permission." + n);
+              if (!ask.isEmpty()) requestPermissions(ask.toArray(new String[0]), 1);
+              web.loadUrl("https://" + HOST + "/index.html");
+            }
+            @Override public void onWindowFocusChanged(boolean f) {
+              super.onWindowFocusChanged(f);
+              if (f) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+            }
+            @Override protected void onPause() { super.onPause(); web.onPause(); web.pauseTimers(); }
+            @Override protected void onResume() { super.onResume(); web.resumeTimers(); web.onResume(); }
+            @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+          }
+          CUBE_EOF
+          echo '<h1>CubeCore</h1>' > app/src/main/assets/index.html
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d > app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+      - name: Bangun
+        run: gradle assembleRelease
+      - uses: actions/upload-artifact@v4
+        with: { name: template-cubecore, path: app/build/outputs/apk/release/*.apk }
